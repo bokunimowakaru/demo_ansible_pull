@@ -81,7 +81,8 @@ if /usr/bin/env -i \
     LOGNAME=root \
     PATH="$safe_path" \
     GNUPGHOME="$gnupg_home" \
-    LC_ALL=C \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
     /usr/bin/ansible-pull -o \
         --verify-commit \
         -U https://bokunimo.net/git/demo_ansible_pull.git \
