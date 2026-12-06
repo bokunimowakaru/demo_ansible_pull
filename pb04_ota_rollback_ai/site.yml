@@ -17,6 +17,76 @@
         path: "{{ ansible_env.HOME }}/ota-log"
         state: directory
         mode: '0755'
+    - name: Pre 2.1. GPG をインストールする Ensure GPG is installed
+      ansible.builtin.package:
+        name: gnupg
+        state: present
+      become: true
+    - name: Pre 2.2. 検証鍵の保存先を作成する Create updater signing keyring directory
+      ansible.builtin.file:
+        path: /etc/ota-demo/update-gnupg
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      become: true
+    - name: Pre 2.3. メンテナー公開鍵を配置する Install maintainer public key
+      ansible.builtin.copy:
+        src: files/maintainer-public.asc
+        dest: /etc/ota-demo/update-gnupg/maintainer-public.asc
+        owner: root
+        group: root
+        mode: '0644'
+      become: true
+    - name: Pre 2.4. 公開鍵のフィンガープリントを検証する Verify maintainer key fingerprint
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/gpg
+          - --batch
+          - --with-colons
+          - --show-keys
+          - /etc/ota-demo/update-gnupg/maintainer-public.asc
+      register: ota_signing_key
+      changed_when: false
+      become: true
+    - name: Pre 2.5. 指定された公開鍵であることを確認する Assert trusted signing key
+      ansible.builtin.assert:
+        that:
+          - ota_signing_key.rc == 0
+          - "'8E8AA51206B067F5ABEB0F8A64DF05D17D3E2866' in ota_signing_key.stdout"
+        fail_msg: "The maintainer public key fingerprint does not match the trusted fingerprint."
+    - name: Pre 2.6. 公開鍵を専用鍵束に登録する Import maintainer public key
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/gpg
+          - --homedir
+          - /etc/ota-demo/update-gnupg
+          - --batch
+          - --import
+          - /etc/ota-demo/update-gnupg/maintainer-public.asc
+      register: ota_signing_key_import
+      changed_when: "'imported: 1' in ota_signing_key_import.stderr"
+      environment:
+        LC_ALL: C
+      become: true
+    - name: Pre 2.7. 専用鍵束の内容を検証する Verify updater signing keyring
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/gpg
+          - --homedir
+          - /etc/ota-demo/update-gnupg
+          - --batch
+          - --with-colons
+          - --list-keys
+      register: ota_signing_keyring
+      changed_when: false
+      become: true
+    - name: Pre 2.8. 専用鍵束に指定鍵だけがあることを確認する Assert updater signing keyring
+      ansible.builtin.assert:
+        that:
+          - "'8E8AA51206B067F5ABEB0F8A64DF05D17D3E2866' in ota_signing_keyring.stdout"
+          - ota_signing_keyring.stdout_lines | select('match', '^pub:') | list | length == 1
+        fail_msg: "The updater keyring must contain only the trusted maintainer public key."
     - name: Pre 3. 既存アプリの状態を確認する Inspect existing application
       ansible.builtin.stat:
         path: /opt/ota-demo/hello-ota.sh

@@ -9,6 +9,8 @@ target="pb04_ota_rollback/site.yml"
 log_label="[Updater][pb04]: "
 sleep_max=60
 safe_path="/usr/sbin:/usr/bin:/sbin:/bin"
+signing_fingerprint="8E8AA51206B067F5ABEB0F8A64DF05D17D3E2866"
+gnupg_home="/etc/ota-demo/update-gnupg"
 
 set -Eeuo pipefail
 PATH="$safe_path"
@@ -56,14 +58,32 @@ log "sleep_max = ${sleep_max} secs"
 /usr/bin/sleep "$(( RANDOM % sleep_max ))"
 log "Start ansible-pull"
 
+if [[ ! -d $gnupg_home || -L $gnupg_home || ! -O $gnupg_home ]]; then
+    fail "The trusted GPG keyring is missing or is not owned by root: ${gnupg_home}"
+fi
+gnupg_mode="$(/usr/bin/stat -c '%a' -- "$gnupg_home")" ||
+    fail "Could not inspect the trusted GPG keyring."
+if [[ $gnupg_mode != 700 ]]; then
+    fail "The trusted GPG keyring must have mode 0700: ${gnupg_home}"
+fi
+key_fingerprints="$(
+    GNUPGHOME="$gnupg_home" /usr/bin/gpg --batch --with-colons --list-keys |
+        /usr/bin/awk -F: '$1 == "pub" { primary = 1; next } primary && $1 == "fpr" { print toupper($10); primary = 0 }'
+)" || fail "Could not read the trusted GPG keyring."
+if [[ $key_fingerprints != "$signing_fingerprint" ]]; then
+    fail "The trusted GPG keyring must contain only the configured signing key."
+fi
+
 cd /
 if /usr/bin/env -i \
     HOME=/root \
     USER=root \
     LOGNAME=root \
     PATH="$safe_path" \
+    GNUPGHOME="$gnupg_home" \
     LC_ALL=C \
     /usr/bin/ansible-pull -o \
+        --verify-commit \
         -U https://bokunimo.net/git/demo_ansible_pull.git \
         -c local \
         "$target" 2>&1 |
